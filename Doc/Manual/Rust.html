@@ -471,8 +471,28 @@ items.with_mut(|items| items.clear());
 <p>
 A derived class proxy converts to its base classes with <tt>as_Base()</tt>,
 which returns a <tt>BaseBorrowed</tt> view, and <tt>as_Base_mut()</tt>, which
-returns a <tt>BaseBorrowedMut</tt> view.
+returns a <tt>BaseBorrowedMut</tt> view. This also works with multiple
+inheritance and virtual bases, as C++ does the conversion. For a template base
+class the name given with <tt>%template</tt> is used.
 </p>
+
+<p>
+A constructor is called <tt>new</tt>. Overloaded constructors with parameters
+have a number added, such as <tt>new_1</tt>. A constructor renamed with
+<tt>%rename</tt> has its new name instead:
+</p>
+
+<div class="code">
+<pre>
+%rename(from_radius) Circle::Circle(double);
+</pre>
+</div>
+
+<div class="targetlang">
+<pre>
+let circle = example::Circle::from_radius(2.0);
+</pre>
+</div>
 
 <p>
 The proxy of a class wrapped with <tt>%shared_ptr</tt> always holds a smart

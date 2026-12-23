@@ -1356,40 +1356,46 @@ public:
       Printf(class_code, "  }\n");
       if (List *baselist = Getattr(n, "bases")) {
         for (Iterator base = First(baselist); base.item; base = Next(base)) {
+          /* A view of a '%shared_ptr' base needs a smart pointer, which a class that is not one cannot give */
+          if (Getattr(base.item, "smart") && !Getattr(n, "smart"))
+            continue;
+          String *baseproxyname = Getattr(base.item, "sym:name");
+          if (!baseproxyname || GetFlag(base.item, "feature:ignore"))
+            continue;
           SwigType *baseclassname = Getattr(base.item, "name");
           String *basename = SwigType_namestr(baseclassname);
-          String *baseproxyname = Getattr(base.item, "sym:name") ? Copy(Getattr(base.item, "sym:name")) : Copy(basename);
-          String *base_method_name = rustIdentifier(basename);
+          String *base_method_name = rustIdentifier(SwigType_istemplate(baseclassname) ? baseproxyname : basename);
           Replaceall(base_method_name, "::", "_");
-          String *base_ptr = NewString("self.as_mut_ptr()");
+          /* A base may be at an offset in the derived object, so the upcast is left to C++ */
+          String *upcast_name = NewStringf("SWIG%sUpcast_%s", Getattr(n, "smart") ? "SmartPtr" : "", base_method_name);
+          String *upcast_member = Swig_name_member(getNSpace(), getClassPrefix(), upcast_name);
+          String *upcast_wname = Swig_name_wrapper(upcast_member);
+          Printf(f_wrappers, "SWIGEXPORT void *%s(void *objarg) {\n", upcast_wname);
           if (SwigType *smart = Getattr(n, "smart")) {
             /* The proxy holds a smart pointer to this class, so the base view needs a new smart pointer to the base, or the
              * plain base pointer if the base is not a '%shared_ptr' class */
-            String *upcast_name = NewStringf("SWIGSmartPtrUpcast_%s", base_method_name);
-            String *upcast_member = Swig_name_member(getNSpace(), getClassPrefix(), upcast_name);
-            String *upcast_wname = Swig_name_wrapper(upcast_member);
             String *smartnamestr = SwigType_namestr(smart);
-            String *basenorm = SwigType_namestr(baseclassname);
-            Printf(f_wrappers, "SWIGEXPORT void *%s(void *objarg) {\n", upcast_wname);
             Printf(f_wrappers, "  %s *smartobj = (%s *)objarg;\n", smartnamestr, smartnamestr);
             if (SwigType *bsmart = Getattr(base.item, "smart")) {
               String *bsmartnamestr = SwigType_namestr(bsmart);
               Printf(f_wrappers, "  return smartobj ? new %s(*smartobj) : 0;\n", bsmartnamestr);
               Delete(bsmartnamestr);
             } else {
-              Printf(f_wrappers, "  return smartobj ? (void *)static_cast< %s * >(smartobj->get()) : 0;\n", basenorm);
+              Printf(f_wrappers, "  return smartobj ? (void *)static_cast< %s * >(smartobj->get()) : 0;\n", basename);
             }
-            Printf(f_wrappers, "}\n\n");
-            Printf(rust_extern_code, "  #[link_name = \"%s\"]\n", upcast_wname);
-            Printf(rust_extern_code, "  pub fn %s_raw(obj: *mut c_void) -> *mut c_void;\n", upcast_member);
-            Clear(base_ptr);
-            Printf(base_ptr, "%s_raw(self.as_mut_ptr())", upcast_member);
-            Delete(basenorm);
             Delete(smartnamestr);
-            Delete(upcast_wname);
-            Delete(upcast_member);
-            Delete(upcast_name);
+          } else {
+            String *derivednamestr = SwigType_namestr(Getattr(n, "name"));
+            Printf(f_wrappers, "  return static_cast< %s * >((%s *)objarg);\n", basename, derivednamestr);
+            Delete(derivednamestr);
           }
+          Printf(f_wrappers, "}\n\n");
+          Printf(rust_extern_code, "  #[link_name = \"%s\"]\n", upcast_wname);
+          Printf(rust_extern_code, "  pub fn %s_raw(obj: *mut c_void) -> *mut c_void;\n", upcast_member);
+          String *base_ptr = NewStringf("%s_raw(self.as_mut_ptr())", upcast_member);
+          Delete(upcast_wname);
+          Delete(upcast_member);
+          Delete(upcast_name);
           Printf(class_code, "  pub fn as_%s(&self) -> %sBorrowed<'_> {\n", base_method_name, baseproxyname);
           Printf(class_code, "    unsafe { %sBorrowed::from_raw_unchecked(%s) }\n", baseproxyname, base_ptr);
           Printf(class_code, "  }\n");
@@ -1398,7 +1404,6 @@ public:
           Printf(class_code, "  }\n");
           Delete(base_ptr);
           Delete(base_method_name);
-          Delete(baseproxyname);
           Delete(basename);
         }
       }
@@ -2773,12 +2778,13 @@ private:
 
   void buildRustProxyParameters(Node *n, ParmList *parms, String *rust_params, String *rust_pre_code, String *rust_post_code, String *rust_terminator_code,
                                 String *rust_args, int skip_inputs = 0, bool variable_setter = false) {
+    Swig_typemap_attach_parms("in", parms, 0);
     Swig_typemap_attach_parms("rusttype", parms, 0);
     Swig_typemap_attach_parms("rustin", parms, 0);
     int gencomma = 0;
     int index = 0;
     int skipped = 0;
-    for (Parm *p = parms; p; p = nextSibling(p), index++) {
+    for (Parm *p = parms; p; p = Getattr(p, "tmap:in") ? Getattr(p, "tmap:in:next") : nextSibling(p), index++) {
       if (checkAttribute(p, "varargs:ignore", "1"))
         continue;
       if (checkAttribute(p, "tmap:in:numinputs", "0"))
@@ -2857,6 +2863,10 @@ private:
   }
 
   String *rustConstructorName(Node *n) {
+    Node *cls = Swig_methodclass(n);
+    String *symname = Getattr(n, "sym:name");
+    if (cls && symname && Getattr(cls, "sym:name") && Cmp(symname, Getattr(cls, "sym:name")) != 0)
+      return rustProxyMethodName(n);
     String *constructor_name = NewString("new");
     if (Getattr(n, "sym:overloaded") && ParmList_len(Getattr(n, "parms")) > 0) {
       String *overname = Getattr(n, "sym:overname");
