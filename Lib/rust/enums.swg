@@ -32,7 +32,11 @@
 }
 
 %typemap(directorin) enum SWIGTYPE, const enum SWIGTYPE & "$input = (int)$1;"
-%typemap(directorout) enum SWIGTYPE, const enum SWIGTYPE & "$result = ($1_ltype)$input;"
+%typemap(directorout) enum SWIGTYPE "$result = ($1_ltype)$input;"
+%typemap(directorout, warning=SWIGWARN_TYPEMAP_THREAD_UNSAFE_MSG) const enum SWIGTYPE &
+%{ static $*1_ltype temp;
+   temp = ($*1_ltype)$input;
+   $result = &temp; %}
 %typemap(rustdirectorin) enum SWIGTYPE, const enum SWIGTYPE & "$iminput"
 %typemap(rustdirectorout) enum SWIGTYPE, const enum SWIGTYPE & "$rustcall.value()"
 

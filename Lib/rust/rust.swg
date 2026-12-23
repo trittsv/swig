@@ -213,7 +213,13 @@ SWIGINTERN const char *SWIG_UnpackData(const char *c, void *ptr, size_t sz) {
 %typemap(out) const ptrdiff_t &  %{ $result = *$1; %}
 %typemap(out, null="") void      ""
 %typemap(out) char *, char *&, char[ANY], char[] %{ $result = (char *)$1; %}
-%typemap(out) SWIGTYPE %{ $result = new $1_ltype($1); %}
+%typemap(out) SWIGTYPE
+#ifdef __cplusplus
+%{ $result = new $1_ltype($1); %}
+#else
+%{ $result = malloc(sizeof($1_ltype));
+   memcpy($result, &$1, sizeof($1_ltype)); %}
+#endif
 %typemap(out, fragment="SWIG_PackData") SWIGTYPE (CLASS::*)
 %{ $result = (char *)malloc(2 * sizeof($1) + 1);
    *(SWIG_PackData($result, (void *)&$1, sizeof($1))) = '\0'; %}
@@ -517,6 +523,26 @@ SWIGINTERN const char *SWIG_UnpackData(const char *c, void *ptr, size_t sz) {
              SWIGTYPE &,
              SWIGTYPE &&,
              SWIGTYPE *const& ""
+
+%typemap(throws, canthrow=1) int,
+                             long,
+                             short,
+                             unsigned int,
+                             unsigned long,
+                             unsigned short
+%{ char error_msg[256];
+   SWIG_snprintf(error_msg, sizeof(error_msg), "C++ $1_type exception thrown, value: %d", (int)$1);
+   SWIG_RustSetPendingException("$1_type", error_msg);
+   return $null; %}
+
+%typemap(throws, canthrow=1) SWIGTYPE, SWIGTYPE &, SWIGTYPE &&, SWIGTYPE *, SWIGTYPE [ANY], enum SWIGTYPE
+%{ (void)$1;
+   SWIG_RustSetPendingException("$1_type", "C++ $1_type exception thrown");
+   return $null; %}
+
+%typemap(throws, canthrow=1) char *
+%{ SWIG_RustSetPendingException("$1_type", $1);
+   return $null; %}
 
 /* Pointers with top level qualifiers, such as 'Foo *const', including const function pointers */
 %apply SWIGTYPE * { SWIGTYPE *const, SWIGTYPE *volatile, SWIGTYPE *const volatile }

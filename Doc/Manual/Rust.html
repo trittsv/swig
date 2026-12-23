@@ -63,6 +63,20 @@ pointers.
 </p>
 
 <p>
+String constants are generated as <tt>&amp;'static str</tt>. An enum item with the
+same value as an earlier item is generated as an associated constant, as Rust
+requires different values. SWIG emits warning 507 for a constant of a type which
+is not supported, such as a function pointer, and for an enum item whose value is
+not known to SWIG, such as <tt>sizeof(T)</tt>.
+</p>
+
+<p>
+A module which is used through <tt>%import</tt> is expected to be a sibling of
+the importing module, so both are declared with <tt>pub mod</tt> in the same
+parent module.
+</p>
+
+<p>
 The module also supports C++ directors. Directors let a C++ virtual method call
 dispatch back into Rust by implementing a generated Rust trait. The generated
 director helpers keep Rust callback state alive, provide explicit disconnect and

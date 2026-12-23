@@ -13,6 +13,8 @@
 
 #include "swigmod.h"
 #include "cparse.h"
+#include "preprocessor.h"
+#include <ctype.h>
 
 typedef DOH UpcallData;
 
@@ -65,6 +67,8 @@ class RUST : public Language {
   String *destructor_call;
   String *variable_name;
   String *rust_enum_from_i32_code;
+  String *rust_enum_alias_code;
+  Hash *rust_enum_values;
   String *rust_exception_kind_mappings;
   String *rust_exception_code_mappings;
   String *rust_exception_code_constants;
@@ -325,6 +329,8 @@ public:
     destructor_call(NULL),
     variable_name(NULL),
     rust_enum_from_i32_code(NULL),
+    rust_enum_alias_code(NULL),
+    rust_enum_values(NULL),
     rust_exception_kind_mappings(NULL),
     rust_exception_code_mappings(NULL),
     rust_exception_code_constants(NULL),
@@ -558,35 +564,38 @@ public:
       Delete(filename);
     }
 
-    Swig_name_register("wrapper", "Rust_%f");
+    /* The module name keeps the wrappers of several modules in one program apart */
+    String *wrapper_format = NewStringf("Rust_%s_%%f", module_name);
+    Swig_name_register("wrapper", wrapper_format);
+    Delete(wrapper_format);
 
     Printf(f_wrappers, "\n#ifdef __cplusplus\n");
     Printf(f_wrappers, "extern \"C\" {\n");
     Printf(f_wrappers, "#endif\n\n");
-    Printf(f_wrappers, "SWIGEXPORT void Rust_string_free(char *s) {\n");
+    Printf(f_wrappers, "SWIGEXPORT void Rust_%s_string_free(char *s) {\n", module_name);
     Printf(f_wrappers, "  free(s);\n");
     Printf(f_wrappers, "}\n\n");
-    Printf(f_wrappers, "SWIGEXPORT char *Rust_string_copy(const char *s) {\n");
+    Printf(f_wrappers, "SWIGEXPORT char *Rust_%s_string_copy(const char *s) {\n", module_name);
     Printf(f_wrappers, "  return SWIG_RustStringCopy(s);\n");
     Printf(f_wrappers, "}\n\n");
-    Printf(f_wrappers, "SWIGEXPORT char *Rust_take_exception(void) {\n");
+    Printf(f_wrappers, "SWIGEXPORT char *Rust_%s_take_exception(void) {\n", module_name);
     Printf(f_wrappers, "  char *message = SWIG_RustPendingException;\n");
     Printf(f_wrappers, "  SWIG_RustPendingException = 0;\n");
     Printf(f_wrappers, "  return message;\n");
     Printf(f_wrappers, "}\n\n");
-    Printf(f_wrappers, "SWIGEXPORT char *Rust_take_exception_type(void) {\n");
+    Printf(f_wrappers, "SWIGEXPORT char *Rust_%s_take_exception_type(void) {\n", module_name);
     Printf(f_wrappers, "  char *kind = SWIG_RustPendingExceptionType;\n");
     Printf(f_wrappers, "  SWIG_RustPendingExceptionType = 0;\n");
     Printf(f_wrappers, "  return kind;\n");
     Printf(f_wrappers, "}\n\n");
 
-    Printf(rust_extern_code, "  #[link_name = \"Rust_string_free\"]\n");
+    Printf(rust_extern_code, "  #[link_name = \"Rust_%s_string_free\"]\n", module_name);
     Printf(rust_extern_code, "  pub fn Rust_string_free_raw(s: *mut c_char);\n");
-    Printf(rust_extern_code, "  #[link_name = \"Rust_string_copy\"]\n");
+    Printf(rust_extern_code, "  #[link_name = \"Rust_%s_string_copy\"]\n", module_name);
     Printf(rust_extern_code, "  pub fn Rust_string_copy_raw(s: *const c_char) -> *mut c_char;\n");
-    Printf(rust_extern_code, "  #[link_name = \"Rust_take_exception\"]\n");
+    Printf(rust_extern_code, "  #[link_name = \"Rust_%s_take_exception\"]\n", module_name);
     Printf(rust_extern_code, "  pub fn Rust_take_exception_raw() -> *mut c_char;\n");
-    Printf(rust_extern_code, "  #[link_name = \"Rust_take_exception_type\"]\n");
+    Printf(rust_extern_code, "  #[link_name = \"Rust_%s_take_exception_type\"]\n", module_name);
     Printf(rust_extern_code, "  pub fn Rust_take_exception_type_raw() -> *mut c_char;\n");
 
     Language::top(n);
@@ -1059,6 +1068,98 @@ public:
     return SWIG_OK;
   }
 
+  /* -----------------------------------------------------------------------------
+   * rustTypeIsString()
+   *
+   * Returns true for the types of string constants: char *, wchar_t * and
+   * std::string.
+   * ----------------------------------------------------------------------------- */
+
+  bool rustTypeIsString(SwigType *type) {
+    SwigType *resolved = SwigType_typedef_resolve_all(type);
+    SwigType *stripped = SwigType_strip_qualifiers(resolved);
+    bool result = Equal(stripped, "p.char") || Equal(stripped, "p.wchar_t") || Equal(stripped, "a().char") || Equal(stripped, "std::string") ||
+                  Strncmp(stripped, "std::basic_string<(char", 23) == 0;
+    Delete(stripped);
+    Delete(resolved);
+    return result;
+  }
+
+  // Return true for an integer literal with a suffix, such as '7u'
+  static bool rustIsSuffixedInteger(String *value) {
+    const char *start = Char(value);
+    char *end;
+    if (!isdigit((unsigned char)*start))
+      return false;
+    strtoull(start, &end, 0);
+    return *end && end[strspn(end, "uUlL")] == 0;
+  }
+
+  /* -----------------------------------------------------------------------------
+   * rustLiteral()
+   *
+   * Returns the Rust literal for a C literal of a primitive or string type, or for
+   * an integer expression of literals, or NULL if the value is something else.
+   * ----------------------------------------------------------------------------- */
+
+  String *rustLiteral(SwigType *type, String *value, String *numval, String *stringval) {
+    if (stringval && rustTypeIsString(type)) {
+      String *literal = NewString("\"");
+      const char *text = Char(stringval);
+      for (int i = 0, len = Len(stringval); i < len; ++i) {
+        unsigned char c = text[i];
+        if (c >= 0x80) {
+          // Not known to be UTF-8, which '&str' must be
+          Delete(literal);
+          return NULL;
+        }
+        if (c < 0x20 || c == 0x7f)
+          Printf(literal, "\\x%02x", c);
+        else
+          Printf(literal, c == '"' || c == '\\' ? "\\%c" : "%c", c);
+      }
+      Append(literal, "\"");
+      return literal;
+    }
+    if (!rustTypeIsPrimitive(type))
+      return NULL;
+    String *rust_type = rustType(type);
+    bool is_float = Equal(rust_type, "c_float") || Equal(rust_type, "c_double");
+    String *literal = NULL;
+    if (stringval) {
+      if (Len(stringval) == 1)
+        literal = NewStringf("%du8 as %s", (int)(unsigned char)*Char(stringval), rust_type);
+    } else if (numval) {
+      if (Equal(rust_type, "bool"))
+        literal = NewString(Equal(numval, "0") ? "false" : "true");
+      else
+        literal = NewStringf("%s%s", numval, is_float ? ".0" : "");
+    } else if (value && Len(value) == 3 && *Char(value) == '\'' && !is_float) {
+      literal = NewStringf("%du8 as %s", (int)(unsigned char)Char(value)[1], rust_type);
+    } else if (value && !is_float && rustIsSuffixedInteger(value)) {
+      literal = NewStringf("%llu", strtoull(Char(value), NULL, 0));
+    } else if (value && (Equal(rust_type, "c_int") || Equal(rust_type, "c_short"))) {
+      int number;
+      if (rustEvaluateInteger(value, NULL, &number))
+        literal = NewStringf("%d", number);
+    } else if (value && is_float) {
+      const char *start = Char(value);
+      char *end;
+      strtod(start, &end);
+      size_t len = end - start;
+      size_t number_len = strspn(start, "+-0123456789.eE");
+      if (len && len == number_len && end[strspn(end, "fFlL")] == 0) {
+        literal = NewStringWithSize(start, (int)len);
+        Replaceall(literal, "+", "");
+        char *digits = Char(literal);
+        if (digits[strspn(digits, "-")] == '.')
+          Insert(literal, (int)strspn(digits, "-"), "0");
+      }
+    }
+    Delete(rust_type);
+    return literal;
+  }
+
   virtual int constantWrapper(Node *n) {
     String *symname = Getattr(n, "sym:name");
     String *value = Getattr(n, "value");
@@ -1073,7 +1174,16 @@ public:
     if (Getattr(n, "wrappedasconstant") && Getattr(n, "staticmembervariableHandler:value"))
       value = Getattr(n, "staticmembervariableHandler:value");
 
-    if (value && rustTypeIsPrimitive(type)) {
+    String *literal = rustLiteral(type, value, Getattr(n, "numval"), Getattr(n, "stringval"));
+    if (literal)
+      value = literal;
+    bool is_string = literal && !rustTypeIsPrimitive(type);
+    if (is_string) {
+      Delete(rust_type);
+      rust_type = NewString("&'static str");
+    }
+
+    if (value && (is_string || rustTypeIsPrimitive(type))) {
       if (Getattr(n, "wrappedasconstant") && Getattr(n, "staticmembervariableHandler:value") && proxy_class_code && proxy_class_name) {
         String *prefix = NewStringf("%s_", proxy_class_name);
         String *member_name = Copy(symname);
@@ -1096,6 +1206,7 @@ public:
       Swig_warning(WARN_LANG_NATIVE_UNIMPL, input_file, line_number, "Rust constant '%s' has unsupported type %s\n", symname, SwigType_str(type, 0));
     }
 
+    Delete(literal);
     Delete(rust_type);
     return SWIG_OK;
   }
@@ -1396,12 +1507,14 @@ public:
           Delete(upcast_wname);
           Delete(upcast_member);
           Delete(upcast_name);
-          Printf(class_code, "  pub fn as_%s(&self) -> %sBorrowed<'_> {\n", base_method_name, baseproxyname);
-          Printf(class_code, "    unsafe { %sBorrowed::from_raw_unchecked(%s) }\n", baseproxyname, base_ptr);
+          String *basepath = rustProxyPath(base.item, Getattr(base.item, "sym:nspace"), baseproxyname);
+          Printf(class_code, "  pub fn as_%s(&self) -> %sBorrowed<'_> {\n", base_method_name, basepath);
+          Printf(class_code, "    unsafe { %sBorrowed::from_raw_unchecked(%s) }\n", basepath, base_ptr);
           Printf(class_code, "  }\n");
-          Printf(class_code, "  pub fn as_%s_mut(&mut self) -> %sBorrowedMut<'_> {\n", base_method_name, baseproxyname);
-          Printf(class_code, "    unsafe { %sBorrowedMut::from_raw_unchecked(%s) }\n", baseproxyname, base_ptr);
+          Printf(class_code, "  pub fn as_%s_mut(&mut self) -> %sBorrowedMut<'_> {\n", base_method_name, basepath);
+          Printf(class_code, "    unsafe { %sBorrowedMut::from_raw_unchecked(%s) }\n", basepath, base_ptr);
           Printf(class_code, "  }\n");
+          Delete(basepath);
           Delete(base_ptr);
           Delete(base_method_name);
           Delete(basename);
@@ -1523,10 +1636,16 @@ public:
   }
 
   virtual int enumDeclaration(Node *n) {
-    if (ImportMode)
-      return SWIG_OK;
-
     String *symname = Getattr(n, "sym:name");
+    if (ImportMode) {
+      if (symname && !Getattr(n, "unnamedinstance")) {
+        Setattr(n, "rust:enumname", getCurrentClass() ? Swig_name_member(getNSpace(), getClassPrefix(), symname) : rustIdentifier(symname));
+        if (String *enum_nspace = getCurrentClass() ? getNSpace() : Getattr(n, "sym:nspace"))
+          Setattr(n, "rust:enumnspace", enum_nspace);
+      }
+      return SWIG_OK;
+    }
+
     String *old_enum_code = proxy_class_code;
     String *old_enum_from_i32_code = rust_enum_from_i32_code;
     String *enum_code = NewString("");
@@ -1535,6 +1654,9 @@ public:
     String *nspace = Getattr(n, "sym:nspace");
     proxy_class_code = enum_code;
     rust_enum_from_i32_code = NewString("");
+    rust_enum_alias_code = NewString("");
+    rust_enum_values = NewHash();
+    rustSetEnumValues(n);
 
     if (symname && !Getattr(n, "unnamedinstance")) {
       if (getCurrentClass()) {
@@ -1549,12 +1671,16 @@ public:
       Setattr(n, "rust:enumname", rust_enum_name);
       if (getCurrentClass() ? getNSpace() : nspace)
         Setattr(n, "rust:enumnspace", getCurrentClass() ? getNSpace() : nspace);
-      Printf(enum_code, "#[repr(C)]\n");
       Printf(enum_code, "#[derive(Copy, Clone, Debug, PartialEq, Eq)]\n");
       Printf(enum_code, "pub enum %s {\n", rust_enum_name);
       Language::enumDeclaration(n);
+      // An enum without values has no representation
+      bool has_values = Len(rust_enum_from_i32_code) > 0;
+      if (has_values)
+        Insert(enum_code, 0, "#[repr(C)]\n");
       Printf(enum_code, "}\n\n");
       Printf(enum_code, "impl %s {\n", rust_enum_name);
+      Dump(rust_enum_alias_code, enum_code);
       Printf(enum_code, "  pub fn from_i32(value: c_int) -> Option<Self> {\n");
       Printf(enum_code, "    match value {\n");
       Dump(rust_enum_from_i32_code, enum_code);
@@ -1562,7 +1688,7 @@ public:
       Printf(enum_code, "    }\n");
       Printf(enum_code, "  }\n");
       Printf(enum_code, "  pub fn value(self) -> c_int {\n");
-      Printf(enum_code, "    self as c_int\n");
+      Printf(enum_code, has_values ? "    self as c_int\n" : "    match self {}\n");
       Printf(enum_code, "  }\n");
       Printf(enum_code, "}\n\n");
       Printf(enum_code, "impl std::convert::TryFrom<c_int> for %s {\n", rust_enum_name);
@@ -1586,6 +1712,10 @@ public:
     }
 
     proxy_class_code = old_enum_code;
+    Delete(rust_enum_values);
+    rust_enum_values = NULL;
+    Delete(rust_enum_alias_code);
+    rust_enum_alias_code = NULL;
     Delete(rust_enum_from_i32_code);
     rust_enum_from_i32_code = old_enum_from_i32_code;
     Delete(scope);
@@ -1594,44 +1724,82 @@ public:
     return SWIG_OK;
   }
 
-  bool rustEnumValueIsIntegerLiteral(String *value) const {
-    if (!value)
-      return false;
+  /* -----------------------------------------------------------------------------
+   * rustSetEnumValues()
+   *
+   * Sets "rust:enumvalue" for the items of an enum for which the value is known.
+   * Rust cannot use the C++ expression and needs to know which items have the same
+   * value.
+   * ----------------------------------------------------------------------------- */
 
-    const char *text = Char(value);
-    if (!text || !*text)
-      return false;
-
-    if (*text == '-' || *text == '+')
-      ++text;
-    if (!*text)
-      return false;
-
-    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
-      text += 2;
-      if (!*text)
-        return false;
-      while (*text) {
-        bool digit = (*text >= '0' && *text <= '9') || (*text >= 'a' && *text <= 'f') || (*text >= 'A' && *text <= 'F');
-        if (!digit)
-          return false;
-        ++text;
+  void rustSetEnumValues(Node *n) {
+    Hash *known = NewHash();
+    int next = 0;
+    bool next_known = true;
+    for (Node *item = firstChild(n); item; item = nextSibling(item)) {
+      if (!Equal(nodeType(item), "enumitem"))
+        continue;
+      String *enumstringval = Getattr(item, "enumstringval");
+      String *value = Getattr(item, "enumvalue");
+      if (enumstringval && Len(enumstringval) == 1) {
+        next = *Char(enumstringval);
+        next_known = true;
+      } else if (value) {
+        next_known = rustEvaluateInteger(Getattr(item, "enumnumval") ? Getattr(item, "enumnumval") : value, known, &next);
       }
-      return true;
+      if (next_known) {
+        String *number = NewStringf("%d", next);
+        Setattr(known, Getattr(item, "name"), number);
+        Setattr(item, "rust:enumvalue", number);
+        Delete(number);
+        next = (int)((unsigned int)next + 1);
+      }
     }
+    Delete(known);
+  }
 
-    while (*text) {
-      if (*text < '0' || *text > '9')
-        return false;
-      ++text;
+  /* -----------------------------------------------------------------------------
+   * rustEvaluateInteger()
+   *
+   * Evaluates an integer expression of literals and the names in 'known'. Returns
+   * false if that is not possible.
+   * ----------------------------------------------------------------------------- */
+
+  bool rustEvaluateInteger(String *value, Hash *known, int *result) {
+    String *expr = NewString("");
+    bool ok = true;
+    for (const char *c = Char(value); ok && *c;) {
+      size_t len = 1;
+      if (isalnum((unsigned char)*c) || *c == '_') {
+        while (isalnum((unsigned char)c[len]) || c[len] == '_')
+          ++len;
+        String *word = NewStringWithSize(c, (int)len);
+        String *number = isdigit((unsigned char)*c) ? word : (known ? Getattr(known, word) : NULL);
+        if (number)
+          Printf(expr, "(%s)", number);
+        else
+          ok = false;
+        Delete(word);
+      } else {
+        // Neither a character literal nor '::' can be evaluated
+        ok = *c != '\'' && *c != '"' && *c != '.' && !(c[0] == ':' && c[1] == ':');
+        Putc(*c, expr);
+      }
+      c += len;
     }
-    return true;
+    if (ok) {
+      int error = 0;
+      *result = Preprocessor_expr(expr, &error);
+      ok = !error;
+    }
+    Delete(expr);
+    return ok;
   }
 
   virtual int enumvalueDeclaration(Node *n) {
     Swig_require("enumvalueDeclaration", n, "*name", "?value", NIL);
     String *symname = Getattr(n, "sym:name");
-    String *value = Getattr(n, "enumvalue") ? Getattr(n, "enumvalue") : Getattr(n, "value");
+    String *value = Getattr(n, "rust:enumvalue");
     Node *parent = parentNode(n);
     String *parent_name = Getattr(parent, "sym:name");
 
@@ -1649,15 +1817,28 @@ public:
         Delete(scope);
         return SWIG_ERROR;
       }
-      Printf(proxy_class_code, "  %s", rust_name);
-      if (rustEnumValueIsIntegerLiteral(value))
-        Printf(proxy_class_code, " = %s", value);
-      Printf(proxy_class_code, ",\n");
-      if (rust_enum_from_i32_code)
+      String *same_value = value ? Getattr(rust_enum_values, value) : NULL;
+      if (same_value) {
+        Printf(rust_enum_alias_code, "  pub const %s: Self = Self::%s;\n", rust_name, same_value);
+      } else {
+        if (value)
+          Setattr(rust_enum_values, value, rust_name);
+        else
+          Swig_warning(WARN_LANG_NATIVE_UNIMPL, input_file, line_number, "Rust value of enum item '%s' is unknown\n", symname);
+        Printf(proxy_class_code, "  %s", rust_name);
+        if (value)
+          Printf(proxy_class_code, " = %s", value);
+        Printf(proxy_class_code, ",\n");
         Printf(rust_enum_from_i32_code, "      x if x == Self::%s as c_int => Some(Self::%s),\n", rust_name, rust_name);
+      }
       Delete(rust_name);
       Delete(scope);
-    } else if (value) {
+    } else {
+      if (!value) {
+        Swig_warning(WARN_LANG_NATIVE_UNIMPL, input_file, line_number, "Rust value of enum item '%s' is unknown\n", symname);
+        Swig_restore(n);
+        return SWIG_OK;
+      }
       String *rust_name = rustIdentifier(symname);
       if (!addSymbol(symname, n)) {
         Delete(rust_name);
@@ -2551,6 +2732,33 @@ private:
   }
 
   /* -----------------------------------------------------------------------------
+   * rustProxyPath()
+   *
+   * Returns the path of the class or enum 'n', which is called 'name'. One from a
+   * module used with '%import' is found next to the module being generated.
+   * ----------------------------------------------------------------------------- */
+
+  String *rustProxyPath(Node *n, String *nspace, String *name) {
+    String *path = rustQualifiedName(nspace, name);
+    for (Node *p = parentNode(n); p; p = parentNode(p)) {
+      String *module = Equal(nodeType(p), "import") ? Getattr(p, "module") : NULL;
+      if (module) {
+        String *root = NewStringf("%s::super::%s::", rust_root_placeholder, module);
+        if (nspace && Len(nspace)) {
+          String *old_root = NewStringf("%s::", rust_root_placeholder);
+          Replace(path, old_root, root, DOH_REPLACE_FIRST);
+          Delete(old_root);
+        } else {
+          Insert(path, 0, root);
+        }
+        Delete(root);
+        break;
+      }
+    }
+    return path;
+  }
+
+  /* -----------------------------------------------------------------------------
    * rustNameForCType()
    *
    * Returns the qualified Rust name of the proxy class or enum for the C++ type
@@ -2564,11 +2772,11 @@ private:
     String *name = NULL;
     Node *enum_node = enumLookup(t);
     if (enum_node && Getattr(enum_node, "rust:enumname")) {
-      name = rustQualifiedName(Getattr(enum_node, "rust:enumnspace"), Getattr(enum_node, "rust:enumname"));
+      name = rustProxyPath(enum_node, Getattr(enum_node, "rust:enumnspace"), Getattr(enum_node, "rust:enumname"));
     } else {
       Node *class_node = classLookup(t);
       if (class_node)
-        name = rustQualifiedName(Getattr(class_node, "sym:nspace"), Getattr(class_node, "sym:name"));
+        name = rustProxyPath(class_node, Getattr(class_node, "sym:nspace"), Getattr(class_node, "sym:name"));
     }
     Delete(t);
     return name;
@@ -4038,7 +4246,7 @@ private:
     if (proxy_type) {
       Node *proxy_class = classLookup(proxy_type);
       if (proxy_class)
-        proxy_name = rustQualifiedName(Getattr(proxy_class, "sym:nspace"), Getattr(proxy_class, "sym:name"));
+        proxy_name = rustProxyPath(proxy_class, Getattr(proxy_class, "sym:nspace"), Getattr(proxy_class, "sym:name"));
       Delete(proxy_type);
     }
 
@@ -4069,11 +4277,19 @@ private:
       if (enum_node) {
         String *rust_enum_name = Getattr(enum_node, "rust:enumname");
         if (rust_enum_name) {
-          enum_name = rustQualifiedName(Getattr(enum_node, "rust:enumnspace"), rust_enum_name);
+          enum_name = rustProxyPath(enum_node, Getattr(enum_node, "rust:enumnspace"), rust_enum_name);
         } else {
+          // The enum is a member of a class which has not been wrapped yet
           String *symname = Getattr(enum_node, "sym:name");
-          if (symname)
+          Node *parent = parentNode(enum_node);
+          if (symname && Equal(nodeType(parent), "class")) {
+            String *nspace = Getattr(parent, "sym:nspace");
+            String *member_name = Swig_name_member(nspace, Getattr(parent, "sym:name"), symname);
+            enum_name = rustProxyPath(enum_node, nspace, member_name);
+            Delete(member_name);
+          } else if (symname) {
             enum_name = rustIdentifier(symname);
+          }
         }
       }
       Delete(enum_type);

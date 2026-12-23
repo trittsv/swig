@@ -17,6 +17,8 @@
 
 %module aggregate
 
+%warnfilter(SWIGWARN_PARSE_KEYWORD) move; // Rust keyword
+
 %include <exception.i>
 %aggregate_check(int, check_direction, UP, DOWN, LEFT, RIGHT)
 

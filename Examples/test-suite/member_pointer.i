@@ -1,5 +1,7 @@
 %module member_pointer
 
+%warnfilter(SWIGWARN_PARSE_KEYWORD) move; // Rust keyword
+
 %{
 #if defined(__SUNPRO_CC)
 #pragma error_messages (off, badargtype2w) /* Formal argument ... is being passed extern "C" ... */
