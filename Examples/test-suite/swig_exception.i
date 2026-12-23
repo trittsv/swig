@@ -3,6 +3,8 @@
  */
 %module swig_exception
 
+%warnfilter(SWIGWARN_PARSE_KEYWORD) move; // Rust keyword
+
 %include exception.i
 
 %exception {

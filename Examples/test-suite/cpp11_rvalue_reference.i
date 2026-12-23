@@ -1,6 +1,8 @@
 // This testcase checks whether SWIG correctly parses C++11 rvalue references.
 %module cpp11_rvalue_reference
 
+%warnfilter(SWIGWARN_PARSE_KEYWORD) move; // Rust keyword
+
 // A library argout typemap for the type, such as one writing back an 'int &&', must not be used with an 'in' typemap that takes no input
 %typemap(in, numinputs=0) int &&ignored (int temp) "temp = 7; $1 = &temp;"
 

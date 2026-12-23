@@ -10,30 +10,22 @@ HAVE_CXX11   = @HAVE_CXX11@
 HAVE_CXX14   = @HAVE_CXX14@
 HAVE_CXX17   = @HAVE_CXX17@
 HAVE_CXX20   = @HAVE_CXX20@
+HAVE_CXX23   = @HAVE_CXX23@
+HAVE_CXX26   = @HAVE_CXX26@
 srcdir       = @srcdir@
 top_srcdir   = ../@top_srcdir@
 top_builddir = ../@top_builddir@
 
-RUST_C_TEST_CASES = \
-	global_functions \
-
-RUST_CPP_TEST_CASES = \
-	cpp_basic \
-	director_alternating \
-	director_basic \
-	director_classes \
-	director_classic \
-	director_default \
-	director_ignore \
-	director_minimal \
-	director_overload \
-	director_pass_by_value \
-	director_primitives \
-	director_shared_ptr \
-	director_property \
-	director_string \
-	director_using_member_scopes \
-	director_void \
+CPP_TEST_CASES = \
+	rust_argcargv \
+	rust_arrays \
+	rust_attributes \
+	rust_boost_intrusive_ptr \
+	rust_boost_shared_ptr \
+	rust_cdata_complex \
+	rust_constants \
+	rust_constructor_rename \
+	rust_default_args \
 	rust_director_advanced \
 	rust_director_create_callback \
 	rust_director_edgecases \
@@ -41,25 +33,16 @@ RUST_CPP_TEST_CASES = \
 	rust_director_nspace \
 	rust_director_protected \
 	rust_director_typemaps \
-	rust_ownership \
-	rust_attributes \
-	rust_pragmas \
-	rust_prepost \
-	rust_typemaps \
-	rust_typemap_customization \
-	rust_variables \
-	rust_argcargv \
-	rust_arrays \
-	rust_boost_intrusive_ptr \
-	rust_boost_shared_ptr \
-	rust_cdata_complex \
 	rust_enums \
 	rust_exception_policy \
 	rust_keywords \
-	rust_default_args \
 	rust_module_options \
 	rust_naming \
 	rust_nspace \
+	rust_numinputs \
+	rust_ownership \
+	rust_pragmas \
+	rust_prepost \
 	rust_std_deque \
 	rust_std_except \
 	rust_std_list \
@@ -72,75 +55,169 @@ RUST_CPP_TEST_CASES = \
 	rust_swiginterface \
 	rust_swigmove \
 	rust_swigtype_inout \
+	rust_typemap_customization \
+	rust_typemaps \
+	rust_upcast \
+	rust_upcast_smartptr \
+	rust_variables \
 	rust_wchar \
 
-RUST_CPP11_TEST_CASES = \
+CPP11_TEST_CASES = \
 	cpp11_rust_director_noexcept \
 	rust_std_array \
 	rust_std_shared_ptr \
+	rust_std_unique_ptr \
 	rust_std_unordered_map \
 	rust_std_unordered_set \
-	rust_std_unique_ptr \
 
-RUST_CPP11_PRE_CPP17_TEST_CASES = \
+# std::auto_ptr was removed in C++17
+ifneq (1,$(HAVE_CXX17))
+CPP11_TEST_CASES += \
 	rust_std_auto_ptr \
 
-RUST_CPP17_TEST_CASES = \
+endif
+
+CPP17_TEST_CASES = \
 	rust_std_optional \
 	rust_std_string_view \
 
-RUST_CXX11_OR_LATER = \
-	$(findstring c++11,$(CXXFLAGS)) \
-	$(findstring c++14,$(CXXFLAGS)) \
-	$(findstring c++17,$(CXXFLAGS)) \
-	$(findstring c++20,$(CXXFLAGS)) \
-	$(findstring gnu++11,$(CXXFLAGS)) \
-	$(findstring gnu++14,$(CXXFLAGS)) \
-	$(findstring gnu++17,$(CXXFLAGS)) \
-	$(findstring gnu++20,$(CXXFLAGS))
+# Constants with a C++ value other than a literal or an integer expression of literals
+FAILING_CPP_TESTS += \
+	constant_expr \
+	cpp11_auto_variable_template_parameter \
+	cpp11_brackets_expression \
+	cpp11_decltype \
+	cpp11_variadic_templates \
+	template_default_inherit \
 
-RUST_CXX17_OR_LATER = \
-	$(findstring c++17,$(CXXFLAGS)) \
-	$(findstring c++20,$(CXXFLAGS)) \
-	$(findstring gnu++17,$(CXXFLAGS)) \
-	$(findstring gnu++20,$(CXXFLAGS))
+# Enum items with a value using a cast, a macro, sizeof or a name from outside the enum
+FAILING_CPP_TESTS += \
+	cpp_enum \
+	enum_thorough \
+	preproc_constants \
 
-ifneq (,$(strip $(RUST_CXX11_OR_LATER)))
-ifeq (,$(strip $(RUST_CXX17_OR_LATER)))
-RUST_CPP11_TEST_CASES += $(RUST_CPP11_PRE_CPP17_TEST_CASES)
-endif
-endif
+# Constants of function pointer or member pointer type
+FAILING_CPP_TESTS += \
+	autodoc \
+	cpp11_constexpr \
+	cpp11_ref_qualifiers \
+	cpp11_ref_qualifiers_typemaps \
+	cpp11_result_of \
+	cpp11_rvalue_reference3 \
+	cpp11_type_aliasing \
+	funcptr_cpp \
+	member_funcptr_galore \
+	member_pointer \
+	member_pointer_const \
+	template_default \
+	template_function_parm \
+	typedef_funcptr \
 
-ERROR_TEST_CASES = \
-	$(RUST_CPP_TEST_CASES:=.cpptest) \
-	$(RUST_C_TEST_CASES:=.ctest)
+# Constants of enum type
+FAILING_CPP_TESTS += \
+	template_default2 \
+	template_default_qualify \
+	template_enum_typedef \
+	template_int_const \
 
-ifneq (,$(strip $(RUST_CXX11_OR_LATER)))
-ERROR_TEST_CASES += $(RUST_CPP11_TEST_CASES:=.cpptest)
-endif
+# Constants of class or pointer to class type, wide characters and strings which are not ASCII
+FAILING_CPP_TESTS += \
+	constant_directive \
+	grouping \
+	li_std_wstring \
+	string_constants \
 
-ifneq (,$(findstring c++17,$(CXXFLAGS)))
-ERROR_TEST_CASES += $(RUST_CPP17_TEST_CASES:=.cpptest)
-endif
+# Containers of pointers or of types without a proxy, for which the iterators do not compile
+FAILING_CPP_TESTS += \
+	cpp11_strongly_typed_enumerations \
+	li_std_vector_ptr \
+	template_opaque \
+
+# std::map with a comparison type
+FAILING_CPP_TESTS += \
+	li_std_map \
+
+# std::vector<bool>, whose elements cannot be returned by reference
+FAILING_CPP_TESTS += \
+	li_std_vector \
+
+# No typemaps for '(char *STRING, size_t LENGTH)'
+FAILING_CPP_TESTS += \
+	char_binary \
+	char_binary_rev_len \
+	director_binary_string \
+	director_binary_string_rev_len \
+
+# No 'SWIGTYPE *DYNAMIC' typemaps
+FAILING_CPP_TESTS += \
+	dynamic_cast \
+
+# Copies the freearg and typecheck typemaps of 'char *', which are not needed for Rust
+FAILING_CPP_TESTS += \
+	typemap_namespace \
+
+# The 'in' typemap of the test needs an integer input
+FAILING_CPP_TESTS += \
+	special_variable_macros \
+
+# Two generated items, or a parameter and a constant, have the same name
+FAILING_CPP_TESTS += \
+	arrays_scope \
+	cpp11_final_class \
+	cpp_new_expression \
+	director_overload2 \
+	mixed_types \
+	multiple_inheritance_interfaces \
+	template_enum \
+
+# A 'varargs' function gets an argument which the C wrapper does not have
+FAILING_CPP_TESTS += \
+	kwargs_feature \
+	varargs \
+
+# Types which are not wrapped in the module that uses them
+FAILING_CPP_TESTS += \
+	enum_scope_template \
+	import_nomodule \
+
+# The 'SWIGTYPE MOVE' typemaps of a type without a proxy
+FAILING_CPP_TESTS += \
+	cpp11_move_typemaps \
+
+# Pointers to members as director parameters
+FAILING_CPP_TESTS += \
+	director_member_pointer \
+
+# An exception in a director method which is 'throw()' or 'noexcept'
+FAILING_CPP_TESTS += \
+	director_exception_nothrow \
+
+# 'volatile' objects passed by value
+FAILING_CPP_TESTS += \
+	volatile_qualifiers \
+
+# C constants with a value other than a literal or an integer expression of literals
+FAILING_C_TESTS += \
+	li_cmalloc \
+	multichar_constant \
+	nested_extend_c \
+	preproc \
+	preproc_constants_c \
+	preproc_defined \
+
+# A C struct member with the name of a generated method
+FAILING_C_TESTS += \
+	c_delete \
+
+# Uses the SWIG runtime type information
+FAILING_C_TESTS += \
+	typemap_subst \
 
 include $(srcdir)/../common.mk
-
-C_TEST_CASES := $(RUST_C_TEST_CASES)
-CPP_TEST_CASES := $(RUST_CPP_TEST_CASES)
-CPP11_TEST_CASES := $(RUST_CPP11_TEST_CASES)
-CPP14_TEST_CASES :=
-CPP17_TEST_CASES := $(RUST_CPP17_TEST_CASES)
-CPP20_TEST_CASES :=
-MULTI_CPP_TEST_CASES :=
 
 SRCDIR = ../$(srcdir)/
 SWIGOPT += -Werror -w524
 RUSTFLAGS =
-
-all: check
-
-broken:
-	@:
 
 %.cpptest:
 	$(setup)
@@ -155,7 +232,7 @@ broken:
 %.multicpptest:
 	$(setup)
 	+(cd $* && $(swig_and_compile_multi_cpp))
-	+$(run_testcase)
+	+$(run_multi_testcase)
 
 setup = \
 	if [ -f $(SCRIPTDIR)/$(SCRIPTPREFIX)$*$(SCRIPTSUFFIX) ]; then	  \
@@ -178,10 +255,24 @@ run_testcase = \
 	  $(COMPILETOOL) $(RUSTC) $(RUSTFLAGS) --crate-type lib $*/$*/mod.rs -o $*/lib$*_rust.rlib; \
 	fi
 
+# The modules of a multi-module test are sibling Rust modules
+run_multi_testcase = \
+	modules=`cat $(srcdir)/../$*.list | $(FROMDOS)`; \
+	if [ -f $(SCRIPTDIR)/$(SCRIPTPREFIX)$*$(SCRIPTSUFFIX) ]; then \
+	  cp $(SCRIPTDIR)/$(SCRIPTPREFIX)$*$(SCRIPTSUFFIX) $*/$*_runme.rs && \
+	  libs=`for f in $$modules; do echo "-l dylib=$$f"; done` && \
+	  $(COMPILETOOL) $(RUSTC) $(RUSTFLAGS) $*/$*_runme.rs -L $* $$libs -o $*_runme && \
+	  env LD_LIBRARY_PATH="$*:$$LD_LIBRARY_PATH" DYLD_LIBRARY_PATH="$*:$$DYLD_LIBRARY_PATH" \
+	  $(RUNTOOL) ./$*_runme; \
+	else \
+	  for f in $$modules; do echo "pub mod $$f;"; done > $*/$*_modules.rs && \
+	  $(COMPILETOOL) $(RUSTC) $(RUSTFLAGS) --crate-type lib $*/$*_modules.rs -o $*/lib$*_rust.rlib; \
+	fi
+
 %.clean:
 	@if [ -d $* ]; then \
 	  rm -rf $*; \
 	fi
 
-clean: $(ALL_CLEAN) $(RUST_CPP11_PRE_CPP17_TEST_CASES:=.clean)
+clean: $(ALL_CLEAN) rust_std_auto_ptr.clean
 	@rm -f *_runme

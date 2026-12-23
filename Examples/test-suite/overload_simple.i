@@ -15,7 +15,7 @@
 %rename(Foos) Foo;
 #endif
 
-#ifdef SWIGOCAML
+#if defined(SWIGOCAML) || defined(SWIGRUST)
 %warnfilter(SWIGWARN_PARSE_KEYWORD) type;
 #endif
 

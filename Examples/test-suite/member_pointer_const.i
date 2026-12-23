@@ -1,4 +1,6 @@
 %module member_pointer_const
+
+%warnfilter(SWIGWARN_PARSE_KEYWORD) move; // Rust keyword
 // Same as member_pointer.i but using member pointer const functions
 
 %{

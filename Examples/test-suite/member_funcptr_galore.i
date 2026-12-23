@@ -1,5 +1,7 @@
 %module member_funcptr_galore
 
+%warnfilter(SWIGWARN_PARSE_KEYWORD) move; // Rust keyword
+
 %warnfilter(SWIGWARN_TYPEMAP_SWIGTYPELEAK) extra2;
 %warnfilter(SWIGWARN_TYPEMAP_SWIGTYPELEAK) extra3;
 %warnfilter(SWIGWARN_TYPEMAP_SWIGTYPELEAK) pp2;

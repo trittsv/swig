@@ -15,6 +15,7 @@
   +defined(SWIGPYTHON)\
   +defined(SWIGR)\
   +defined(SWIGRUBY)\
+  +defined(SWIGRUST)\
   +defined(SWIGSCILAB)\
   +defined(SWIGTCL)\
   +defined(SWIGXML)\

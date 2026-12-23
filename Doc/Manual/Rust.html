@@ -63,6 +63,20 @@ pointers.
 </p>
 
 <p>
+String constants are generated as <tt>&amp;'static str</tt>. An enum item with the
+same value as an earlier item is generated as an associated constant, as Rust
+requires different values. SWIG emits warning 507 for a constant of a type which
+is not supported, such as a function pointer, and for an enum item whose value is
+not known to SWIG, such as <tt>sizeof(T)</tt>.
+</p>
+
+<p>
+A module which is used through <tt>%import</tt> is expected to be a sibling of
+the importing module, so both are declared with <tt>pub mod</tt> in the same
+parent module.
+</p>
+
+<p>
 The module also supports C++ directors. Directors let a C++ virtual method call
 dispatch back into Rust by implementing a generated Rust trait. The generated
 director helpers keep Rust callback state alive, provide explicit disconnect and
@@ -471,8 +485,28 @@ items.with_mut(|items| items.clear());
 <p>
 A derived class proxy converts to its base classes with <tt>as_Base()</tt>,
 which returns a <tt>BaseBorrowed</tt> view, and <tt>as_Base_mut()</tt>, which
-returns a <tt>BaseBorrowedMut</tt> view.
+returns a <tt>BaseBorrowedMut</tt> view. This also works with multiple
+inheritance and virtual bases, as C++ does the conversion. For a template base
+class the name given with <tt>%template</tt> is used.
 </p>
+
+<p>
+A constructor is called <tt>new</tt>. Overloaded constructors with parameters
+have a number added, such as <tt>new_1</tt>. A constructor renamed with
+<tt>%rename</tt> has its new name instead:
+</p>
+
+<div class="code">
+<pre>
+%rename(from_radius) Circle::Circle(double);
+</pre>
+</div>
+
+<div class="targetlang">
+<pre>
+let circle = example::Circle::from_radius(2.0);
+</pre>
+</div>
 
 <p>
 The proxy of a class wrapped with <tt>%shared_ptr</tt> always holds a smart
